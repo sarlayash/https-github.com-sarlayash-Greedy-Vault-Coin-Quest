@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Coins,
   Lock,
+  LogOut,
   Play,
   RotateCcw,
   Star,
@@ -48,6 +49,7 @@ export default function App() {
   const [activeLevel, setActiveLevel] = useState<GameLevel | null>(null);
   const [progress, setProgress] = useState<Record<DifficultyId, LevelProgress>>(DEFAULT_PROGRESS);
   const [savedFound, setSavedFound] = useState<SavedJourney | null>(null);
+  const [showResetModal, setShowResetModal] = useState(false);
 
   // Load saved progress from localStorage if available
   useEffect(() => {
@@ -170,18 +172,32 @@ export default function App() {
     }
   };
 
-  const handleResetJourney = () => {
-    setPlayerName('');
+  // Log Off: keeps saved profile & progress in localStorage so player can resume or switch players
+  const handleLogOff = () => {
+    setActiveLevel(null);
     setNameInput('');
+    setNameError('');
+    setShowResetModal(false);
+    setScreen('WELCOME');
+  };
+
+  // Reset Profile: wipes XP, stars, coins, and unlocked levels for the current profile
+  const handleConfirmResetProfile = () => {
     setProgress(DEFAULT_PROGRESS);
     setActiveLevel(null);
-    setSavedFound(null);
-    try {
-      localStorage.removeItem(STORAGE_KEY);
-    } catch {
-      // Ignore
+    setShowResetModal(false);
+    if (playerName.trim()) {
+      persistJourney(playerName, DEFAULT_PROGRESS);
+      setScreen('MAP');
+    } else {
+      setSavedFound(null);
+      try {
+        localStorage.removeItem(STORAGE_KEY);
+      } catch {
+        // Ignore
+      }
+      setScreen('WELCOME');
     }
-    setScreen('WELCOME');
   };
 
   return (
@@ -220,7 +236,7 @@ export default function App() {
               </span>
             </div>
 
-            <div className="flex items-center gap-3 shrink-0">
+            <div className="flex items-center gap-2 sm:gap-3 shrink-0">
               <button
                 type="button"
                 onClick={toggleSound}
@@ -230,28 +246,37 @@ export default function App() {
                 {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
               </button>
 
-              {allLevelsCleared ? (
+              {allLevelsCleared && (
                 <button
                   type="button"
                   onClick={() => {
                     setActiveLevel(null);
                     setScreen('CERTIFICATE');
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 transition-colors hover:bg-amber-400 whitespace-nowrap shrink-0 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-2 text-xs font-semibold text-slate-950 transition-colors hover:bg-amber-400 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Award className="h-4 w-4" />
-                  Certificate
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleResetJourney}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-800/80 bg-[#10241d] px-4 py-2 text-xs font-medium text-slate-200 transition-colors hover:border-amber-400/50 hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  New Player
+                  <span className="hidden sm:inline">Certificate</span>
                 </button>
               )}
+
+              <button
+                type="button"
+                onClick={() => setShowResetModal(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-800/80 bg-[#10241d] px-3 py-2 text-xs font-medium text-slate-200 transition-colors hover:border-rose-400/60 hover:text-rose-200 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Reset Profile</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleLogOff}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-800/80 bg-[#10241d] px-3 py-2 text-xs font-medium text-slate-200 transition-colors hover:border-amber-400/50 hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span>Log Off</span>
+              </button>
             </div>
           </div>
         </header>
@@ -577,10 +602,44 @@ export default function App() {
             totalStars={totalStars}
             maxStars={9}
             onBackToMap={() => setScreen('MAP')}
-            onResetJourney={handleResetJourney}
+            onResetJourney={() => setShowResetModal(true)}
           />
         )}
       </main>
+
+      {/* In-app Reset Profile Confirmation Modal */}
+      {showResetModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl border border-emerald-700/80 bg-[#10231c] p-6 shadow-2xl">
+            <h2
+              className="text-xl font-bold text-white"
+              style={{ fontFamily: 'var(--font-display)' }}
+            >
+              Reset Profile?
+            </h2>
+            <p className="mt-2 text-sm leading-relaxed text-slate-300">
+              This will clear all earned XP, coins, stars, and unlocked worlds for{' '}
+              <strong className="text-amber-300">{playerName}</strong> and restart from World 1.
+            </p>
+            <div className="mt-6 flex items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setShowResetModal(false)}
+                className="rounded-lg border border-emerald-700 bg-[#0b1914] px-4 py-2 text-xs font-medium text-slate-200 hover:border-slate-500 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmResetProfile}
+                className="rounded-lg bg-rose-500 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-400 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                Confirm Reset
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Quiet Footer */}
       <footer className="border-t border-emerald-900/50 bg-[#07110d] px-4 py-3 text-center text-xs text-slate-400">

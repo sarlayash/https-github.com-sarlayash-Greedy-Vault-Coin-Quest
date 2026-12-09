@@ -294,7 +294,7 @@ export const CertificateView: React.FC<CertificateViewProps> = ({
             className="inline-flex items-center gap-2 rounded-lg border border-emerald-800/70 bg-[#0d1e18] px-4 py-2 text-sm font-medium text-slate-300 transition-colors hover:border-slate-500 hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
           >
             <RotateCcw className="h-4 w-4" />
-            New Journey
+            Reset Profile
           </button>
 
           <button

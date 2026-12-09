@@ -133,11 +133,17 @@ function buildStageLayout(round: VaultRound): {
     { id: 2, x: 1700, y: 224, w: 34, h: 34, hit: false, bumpOffset: 0 },
   ];
 
-  // Deterministic coin placement tailored to the round's denominations and stock
+  // Deterministic non-overlapping coin placement tailored to denominations, stock, and left-to-right flow
   const coins: WorldCoin[] = [];
   let nextId = 1;
   const pushCoin = (x: number, y: number, value: number) => {
-    coins.push({ id: nextId++, x, y, value, bobOffset: nextId * 0.7 });
+    // Ensure minimum 40px distance from existing coins so players never grab two coins accidentally
+    let cx = x;
+    const cy = y;
+    while (coins.some((c) => Math.abs(c.x - cx) < 38 && Math.abs(c.y - cy) < 34)) {
+      cx += 40;
+    }
+    coins.push({ id: nextId++, x: Math.min(GOAL_X - 45, cx), y: cy, value, bobOffset: nextId * 0.7 });
   };
 
   const sortedDesc = [...round.coins].sort((a, b) => b - a);
@@ -147,59 +153,59 @@ function buildStageLayout(round: VaultRound): {
     const trapVal = round.trapCoin ?? sortedDesc[0];
     const optimalPairVal = round.target / 2;
 
-    // Put tempting trap coins right on the lower bridges/roads
-    pushCoin(665, 326, trapVal);
-    pushCoin(1185, 330, trapVal);
+    // Tempting trap coins on easy bridges/roads
+    pushCoin(650, 324, trapVal);
+    pushCoin(1180, 330, trapVal);
 
-    // Put the winning twin-peak coins on scenic Tier 2 elevated platforms
+    // Winning twin-peak coins on scenic Tier 2 elevated platforms
     pushCoin(415, 166, optimalPairVal);
     pushCoin(1030, 164, optimalPairVal);
     pushCoin(1820, 166, optimalPairVal);
 
-    // Any intermediate denomination (e.g. 16) on mid ledges
-    sortedDesc.forEach((val) => {
+    // Intermediate denominations on Tier 1 ledges
+    sortedDesc.forEach((val, idx) => {
       if (val !== trapVal && val !== optimalPairVal && val > 1) {
-        pushCoin(305, 248, val);
-        pushCoin(945, 248, val);
-        pushCoin(1715, 248, val);
+        pushCoin(305 + idx * 18, 248, val);
+        pushCoin(945 + idx * 18, 248, val);
+        pushCoin(1715 + idx * 18, 248, val);
       }
     });
 
-    // Plenty of 1-coins along the road if needed
-    const oneSpots = [190, 230, 490, 530, 810, 850, 1080, 1260, 1570, 1610, 1890, 1930];
+    // 1-coins spaced cleanly along the road
+    const oneSpots = [180, 230, 480, 530, 810, 860, 1080, 1260, 1570, 1620, 1890, 1940];
     oneSpots.forEach((x) => pushCoin(x, 332, 1));
   } else {
-    // High-tier coins on Tier 2 & Tier 1 scenic ledges; small coins on ground/roads
+    // High-tier coins flow left-to-right on elevated platforms; mid coins follow further right; small coins along roads
     const highSpots = [
-      { x: 415, y: 166 },
-      { x: 1030, y: 164 },
-      { x: 1545, y: 160 },
-      { x: 1820, y: 166 },
+      { x: 400, y: 166 },
+      { x: 1015, y: 164 },
+      { x: 1530, y: 160 },
+      { x: 1805, y: 166 },
     ];
     const midSpots = [
-      { x: 305, y: 248 },
-      { x: 670, y: 238 },
-      { x: 945, y: 248 },
-      { x: 1185, y: 240 },
-      { x: 1435, y: 238 },
-      { x: 1715, y: 248 },
+      { x: 660, y: 238 },
+      { x: 930, y: 248 },
+      { x: 1175, y: 240 },
+      { x: 1425, y: 238 },
+      { x: 1700, y: 248 },
+      { x: 295, y: 248 },
     ];
     const roadSpots = [
-      { x: 200, y: 332 },
+      { x: 180, y: 332 },
       { x: 480, y: 332 },
-      { x: 635, y: 324 },
+      { x: 625, y: 324 },
       { x: 705, y: 324 },
       { x: 820, y: 332 },
-      { x: 1080, y: 332 },
-      { x: 1270, y: 332 },
-      { x: 1400, y: 324 },
-      { x: 1470, y: 324 },
-      { x: 1590, y: 332 },
-      { x: 1860, y: 332 },
-      { x: 1930, y: 332 },
+      { x: 1075, y: 332 },
+      { x: 1265, y: 332 },
+      { x: 1390, y: 324 },
+      { x: 1475, y: 324 },
+      { x: 1595, y: 332 },
+      { x: 1865, y: 332 },
+      { x: 1945, y: 332 },
     ];
 
-    // Place largest denomination(s) cleanly respecting finite stock!
+    // 1. Largest denomination respecting finite stock
     const topCoin = sortedDesc[0];
     const topStock = round.stock?.[topCoin];
     const topCount = topStock !== undefined ? topStock : 3;
@@ -207,7 +213,7 @@ function buildStageLayout(round: VaultRound): {
       pushCoin(highSpots[i].x, highSpots[i].y, topCoin);
     }
 
-    // Second largest denomination
+    // 2. Second largest denomination
     if (sortedDesc.length > 1) {
       const secondCoin = sortedDesc[1];
       const secondStock = round.stock?.[secondCoin];
@@ -219,28 +225,37 @@ function buildStageLayout(round: VaultRound): {
       }
     }
 
-    // Remaining mid denominations (between 2 and third coin)
+    // 3. Remaining mid denominations (> 1) placed cleanly on distinct mid & road slots
     const midDenoms = sortedDesc.slice(2).filter((v) => v > 1);
-    let midCursor = 1;
+    const extraSlots = [
+      { x: 1125, y: 240 },
+      { x: 1365, y: 324 },
+      { x: 1515, y: 324 },
+      { x: 1645, y: 248 },
+      { x: 1755, y: 248 },
+      { x: 1835, y: 332 },
+      { x: 1905, y: 332 },
+      { x: 875, y: 248 },
+      { x: 745, y: 324 },
+      { x: 525, y: 332 },
+      { x: 255, y: 248 },
+      { x: 345, y: 248 },
+    ];
+    let slotIdx = 0;
     midDenoms.forEach((denom) => {
       const st = round.stock?.[denom];
       const count = st !== undefined ? st : 3;
       for (let i = 0; i < count; i++) {
-        const spot =
-          midSpots[(midCursor + i) % midSpots.length] ||
-          roadSpots[(midCursor + i) % roadSpots.length];
-        const xOffset = ((i % 2 === 0 ? -1 : 1) * Math.floor(i / 2) * 32) || 0;
-        const yOffset = midCursor >= midSpots.length ? 88 : 0;
-        pushCoin(spot.x + xOffset, Math.min(332, spot.y + yOffset), denom);
+        const slot = extraSlots[slotIdx % extraSlots.length];
+        slotIdx++;
+        pushCoin(slot.x, slot.y, denom);
       }
-      midCursor += 2;
     });
 
-    // Place 1-coins (or smallest coin) along the road & bridges
+    // 4. Smallest coin (usually 1) spread along road spots
     const smallest = sortedDesc[sortedDesc.length - 1];
     roadSpots.forEach((spot, idx) => {
-      // Spread road spots cleanly, leaving breathing room
-      if (idx % 2 === 0 || smallest === 1) {
+      if (smallest === 1 || idx % 2 === 0) {
         pushCoin(spot.x, spot.y, smallest);
       }
     });
