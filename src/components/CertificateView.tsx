@@ -142,7 +142,7 @@ export const CertificateView: React.FC<CertificateViewProps> = ({
       const displayName = playerName.trim() || 'Vault Challenger';
       ctx.fillStyle = '#fbbf24';
       ctx.font = '700 64px "Cinzel", Georgia, serif';
-      ctx.fillText(displayName, width / 2, 505);
+      ctx.fillText(displayName, width / 2, 505, width - 260);
 
       // Name underline
       const nameWidth = Math.min(820, Math.max(360, ctx.measureText(displayName).width + 80));

@@ -140,6 +140,15 @@ export const GameArena: React.FC<GameArenaProps> = ({
     return () => window.clearInterval(timer);
   }, [phase, timeLeft]);
 
+  // Ensure touch buttons never stay stuck if window loses focus
+  useEffect(() => {
+    const clearTouch = () => {
+      touchRef.current = { left: false, right: false, jump: false };
+    };
+    window.addEventListener('blur', clearTouch);
+    return () => window.removeEventListener('blur', clearTouch);
+  }, []);
+
   const startRound = useCallback(
     (idx: number) => {
       const targetRound = level.rounds[idx];
@@ -739,7 +748,10 @@ export const GameArena: React.FC<GameArenaProps> = ({
               onPointerLeave={() => {
                 touchRef.current.left = false;
               }}
-              className="flex h-11 w-12 items-center justify-center rounded-lg border border-emerald-700 bg-[#0b1914] text-slate-100 active:bg-amber-500 active:text-slate-950 cursor-pointer select-none"
+              onPointerCancel={() => {
+                touchRef.current.left = false;
+              }}
+              className="flex h-11 w-12 items-center justify-center rounded-lg border border-emerald-700 bg-[#0b1914] text-slate-100 active:bg-amber-500 active:text-slate-950 cursor-pointer select-none touch-none"
             >
               <ArrowLeft className="h-5 w-5" />
             </button>
@@ -755,7 +767,10 @@ export const GameArena: React.FC<GameArenaProps> = ({
               onPointerLeave={() => {
                 touchRef.current.right = false;
               }}
-              className="flex h-11 w-12 items-center justify-center rounded-lg border border-emerald-700 bg-[#0b1914] text-slate-100 active:bg-amber-500 active:text-slate-950 cursor-pointer select-none"
+              onPointerCancel={() => {
+                touchRef.current.right = false;
+              }}
+              className="flex h-11 w-12 items-center justify-center rounded-lg border border-emerald-700 bg-[#0b1914] text-slate-100 active:bg-amber-500 active:text-slate-950 cursor-pointer select-none touch-none"
             >
               <ArrowRight className="h-5 w-5" />
             </button>
@@ -771,7 +786,10 @@ export const GameArena: React.FC<GameArenaProps> = ({
               onPointerLeave={() => {
                 touchRef.current.jump = false;
               }}
-              className="flex h-11 items-center gap-1.5 rounded-lg bg-amber-500 px-4 font-semibold text-slate-950 active:bg-amber-400 cursor-pointer select-none"
+              onPointerCancel={() => {
+                touchRef.current.jump = false;
+              }}
+              className="flex h-11 items-center gap-1.5 rounded-lg bg-amber-500 px-4 font-semibold text-slate-950 active:bg-amber-400 cursor-pointer select-none touch-none"
             >
               <ArrowUp className="h-4 w-4" />
               <span className="text-xs">Jump</span>

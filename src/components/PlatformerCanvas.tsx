@@ -128,9 +128,9 @@ function buildStageLayout(round: VaultRound): {
   ];
 
   const blocks: MysteryBlock[] = [
-    { id: 0, x: 300, y: 224, w: 34, h: 34, hit: false, bumpOffset: 0 },
-    { id: 1, x: 930, y: 224, w: 34, h: 34, hit: false, bumpOffset: 0 },
-    { id: 2, x: 1700, y: 224, w: 34, h: 34, hit: false, bumpOffset: 0 },
+    { id: 0, x: 455, y: 244, w: 34, h: 34, hit: false, bumpOffset: 0 },
+    { id: 1, x: 1065, y: 244, w: 34, h: 34, hit: false, bumpOffset: 0 },
+    { id: 2, x: 1915, y: 244, w: 34, h: 34, hit: false, bumpOffset: 0 },
   ];
 
   // Deterministic non-overlapping coin placement tailored to denominations, stock, and left-to-right flow
@@ -554,6 +554,8 @@ export const PlatformerCanvas: React.FC<PlatformerCanvasProps> = ({
             spawnParticles(GOAL_X + 20, GROUND_Y - 50, '#fbbf24', 24, 240);
             callbacksRef.current.onReachGoal();
           }
+        } else {
+          goalOpenSoundPlayed = false;
         }
       }
 
