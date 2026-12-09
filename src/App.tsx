@@ -147,7 +147,10 @@ export default function App() {
         completed: true,
         stars: Math.max(prev.stars, result.stars),
         bestXp: Math.max(prev.bestXp, result.xpEarned),
-        coinsCollected: Math.max(prev.coinsCollected, result.coinsCollected),
+        coinsCollected:
+          result.xpEarned >= prev.bestXp
+            ? result.coinsCollected
+            : prev.coinsCollected,
       },
     };
     setProgress(updated);

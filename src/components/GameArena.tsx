@@ -49,10 +49,26 @@ export const GameArena: React.FC<GameArenaProps> = ({
   const [floatingAlerts, setFloatingAlerts] = useState<FloatingXp[]>([]);
   const [reactiveTip, setReactiveTip] = useState<string>(level.rounds[0].roundTip);
 
-  // Accumulated level totals
-  const [levelXp, setLevelXp] = useState(0);
-  const [levelCoinsCount, setLevelCoinsCount] = useState(0);
-  const [roundStarsList, setRoundStarsList] = useState<number[]>([]);
+  // Per-round results keyed by round index so retrying a round never double-counts XP or stars
+  const [roundResults, setRoundResults] = useState<
+    Record<number, { xp: number; coins: number; stars: number }>
+  >({});
+
+  const levelXp = useMemo(
+    () => Object.values(roundResults).reduce((sum, r) => sum + r.xp, 0),
+    [roundResults]
+  );
+
+  const levelCoinsCount = useMemo(
+    () => Object.values(roundResults).reduce((sum, r) => sum + r.coins, 0),
+    [roundResults]
+  );
+
+  const roundStarsList = useMemo(
+    () => Object.values(roundResults).map((r) => r.stars),
+    [roundResults]
+  );
+
   const [lastRoundSummary, setLastRoundSummary] = useState<{
     coinsUsed: number;
     parCoins: number;
@@ -189,9 +205,10 @@ export const GameArena: React.FC<GameArenaProps> = ({
         const speedBonus = timeLeft > 0 ? Math.min(80, timeLeft * 2) : 0;
         const totalRoundXp = round.baseXp + parBonus + speedBonus;
 
-        setLevelXp((prev) => prev + totalRoundXp);
-        setLevelCoinsCount((prev) => prev + coinsUsed);
-        setRoundStarsList((prev) => [...prev, stars]);
+        setRoundResults((prev) => ({
+          ...prev,
+          [roundIdx]: { xp: totalRoundXp, coins: coinsUsed, stars },
+        }));
         setLastRoundSummary({
           coinsUsed,
           parCoins: initialPar,
@@ -214,6 +231,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
       pickedCoins,
       currentSum,
       round,
+      roundIdx,
       streak,
       initialPar,
       timeLeft,
@@ -226,7 +244,10 @@ export const GameArena: React.FC<GameArenaProps> = ({
     soundFX.playUndo();
     setPickedCoins((prev) => prev.slice(0, -1));
     setStreak(0);
-  }, [phase, pickedCoins.length]);
+    if (pickedCoins.length === 1) {
+      setReactiveTip(round.roundTip);
+    }
+  }, [phase, pickedCoins.length, round.roundTip]);
 
   const handleRemoveAtIndex = useCallback(
     (index: number) => {
@@ -445,9 +466,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
             <button
               type="button"
               onClick={() => {
-                setLevelXp(0);
-                setLevelCoinsCount(0);
-                setRoundStarsList([]);
+                setRoundResults({});
                 startRound(0);
               }}
               className="inline-flex items-center gap-2 rounded-lg border border-emerald-700 bg-[#0d1f18] px-5 py-2.5 text-sm font-medium text-slate-200 hover:border-amber-400/50 hover:text-white cursor-pointer whitespace-nowrap shrink-0"
