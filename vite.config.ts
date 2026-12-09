@@ -6,7 +6,7 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
-    base: process.env.GITHUB_ACTIONS ? '/Greedy-Vault-Coin-Quest/' : '/',
+    base: './',
     plugins: [
       react(),
       tailwindcss(),
