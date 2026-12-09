@@ -1,6 +1,8 @@
-import React, { useEffect, useMemo, useState, useCallback } from 'react';
+import React, { useEffect, useMemo, useState, useCallback, useRef } from 'react';
 import {
   ArrowLeft,
+  ArrowRight,
+  ArrowUp,
   Clock,
   Lightbulb,
   RotateCcw,
@@ -14,7 +16,8 @@ import {
 import { GameLevel } from '../data/levels';
 import { solveRemainingCoins } from '../utils/coinSolver';
 import { soundFX } from '../utils/sound';
-import { CoinMintButton, CollectedCoinChip } from './CoinToken';
+import { CollectedCoinChip } from './CoinToken';
+import { PlatformerCanvas, TouchControlState } from './PlatformerCanvas';
 
 export interface LevelClearResult {
   levelId: GameLevel['id'];
@@ -23,10 +26,9 @@ export interface LevelClearResult {
   coinsCollected: number;
 }
 
-interface FloatingXp {
+interface PickedWorldCoin {
   id: number;
-  text: string;
-  positive: boolean;
+  value: number;
 }
 
 interface GameArenaProps {
@@ -42,12 +44,18 @@ export const GameArena: React.FC<GameArenaProps> = ({
 }) => {
   const [phase, setPhase] = useState<'BRIEFING' | 'ACTIVE' | 'ROUND_CLEAR' | 'LEVEL_SUMMARY'>('BRIEFING');
   const [roundIdx, setRoundIdx] = useState(0);
-  const [pickedCoins, setPickedCoins] = useState<number[]>([]);
+  const [stageRunKey, setStageRunKey] = useState(0);
+  const [pickedCoins, setPickedCoins] = useState<PickedWorldCoin[]>([]);
   const [timeLeft, setTimeLeft] = useState(level.rounds[0].timeLimitSec);
   const [streak, setStreak] = useState(0);
-  const [shakeVault, setShakeVault] = useState(false);
-  const [floatingAlerts, setFloatingAlerts] = useState<FloatingXp[]>([]);
+  const [bonusXpInRound, setBonusXpInRound] = useState(0);
   const [reactiveTip, setReactiveTip] = useState<string>(level.rounds[0].roundTip);
+
+  const touchRef = useRef<TouchControlState>({
+    left: false,
+    right: false,
+    jump: false,
+  });
 
   // Per-round results keyed by round index so retrying a round never double-counts XP or stars
   const [roundResults, setRoundResults] = useState<
@@ -76,13 +84,14 @@ export const GameArena: React.FC<GameArenaProps> = ({
     baseXp: number;
     parBonus: number;
     speedBonus: number;
+    blockBonus: number;
     totalRoundXp: number;
   } | null>(null);
 
   const round = level.rounds[roundIdx];
 
   const currentSum = useMemo(
-    () => pickedCoins.reduce((acc, c) => acc + c, 0),
+    () => pickedCoins.reduce((acc, c) => acc + c.value, 0),
     [pickedCoins]
   );
 
@@ -92,7 +101,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
     const stockMap: Record<number, number | undefined> = {};
     for (const coin of round.coins) {
       if (round.stock && round.stock[coin] !== undefined) {
-        const used = pickedCoins.filter((p) => p === coin).length;
+        const used = pickedCoins.filter((p) => p.value === coin).length;
         stockMap[coin] = Math.max(0, round.stock[coin] - used);
       } else {
         stockMap[coin] = undefined;
@@ -116,14 +125,6 @@ export const GameArena: React.FC<GameArenaProps> = ({
     [remainingTarget, round.coins, remainingStock]
   );
 
-  const addFloatingAlert = useCallback((text: string, positive = true) => {
-    const id = Date.now() + Math.random();
-    setFloatingAlerts((prev) => [...prev.slice(-3), { id, text, positive }]);
-    setTimeout(() => {
-      setFloatingAlerts((prev) => prev.filter((item) => item.id !== id));
-    }, 1150);
-  }, []);
-
   // Countdown timer during active play
   useEffect(() => {
     if (phase !== 'ACTIVE') return;
@@ -138,33 +139,24 @@ export const GameArena: React.FC<GameArenaProps> = ({
     (idx: number) => {
       const targetRound = level.rounds[idx];
       setRoundIdx(idx);
+      setStageRunKey((k) => k + 1);
       setPickedCoins([]);
       setTimeLeft(targetRound.timeLimitSec);
       setStreak(0);
+      setBonusXpInRound(0);
       setReactiveTip(targetRound.roundTip);
+      touchRef.current = { left: false, right: false, jump: false };
       setPhase('ACTIVE');
     },
     [level.rounds]
   );
 
-  const handlePickCoin = useCallback(
-    (coinValue: number) => {
+  const handleCollectCoin = useCallback(
+    (coinId: number, coinValue: number) => {
       if (phase !== 'ACTIVE') return;
 
-      const stockLeft = remainingStock[coinValue];
-      if (stockLeft !== undefined && stockLeft <= 0) return;
-
-      if (coinValue > remainingTarget) {
-        soundFX.playOvershoot();
-        setShakeVault(true);
-        setTimeout(() => setShakeVault(false), 320);
-        setReactiveTip(`Too heavy! You only need ${remainingTarget} more gold.`);
-        addFloatingAlert('Too big!', false);
-        return;
-      }
-
       const isOptimalMove = liveSolution.bestNextCoins.includes(coinValue);
-      const nextCoins = [...pickedCoins, coinValue];
+      const nextCoins = [...pickedCoins, { id: coinId, value: coinValue }];
       const nextSum = currentSum + coinValue;
       const nextRemaining = round.target - nextSum;
 
@@ -174,70 +166,79 @@ export const GameArena: React.FC<GameArenaProps> = ({
       if (isOptimalMove) {
         const nextStreak = streak + 1;
         setStreak(nextStreak);
-        const streakBonus = nextStreak >= 2 ? nextStreak * 10 : 15;
-        addFloatingAlert(`Optimal! +${streakBonus} XP`, true);
-        if (nextRemaining > 0) {
+        if (nextRemaining === 0) {
+          setReactiveTip('Goal Gate unlocked! Run right into the Vault Flag to clear the stage!');
+        } else {
           setReactiveTip(
             round.isTrapChallenge
-              ? 'Sharp eye! Keep going to unlock the chest in minimum moves.'
-              : 'Great greedy pick! Keep grabbing the biggest fitting coin.'
+              ? 'Sharp jump! Keep going to reach the exact target in minimum moves.'
+              : 'Awesome greedy pick! Keep jumping for the biggest coin that fits.'
           );
         }
       } else {
         setStreak(0);
-        if (round.isTrapChallenge && coinValue === round.trapCoin && round.trapHint) {
+        if (nextRemaining === 0) {
+          setReactiveTip('Target reached! Run right into the Goal Flag—or press Undo [Z] to try fewer coins!');
+        } else if (round.isTrapChallenge && coinValue === round.trapCoin && round.trapHint) {
           setReactiveTip(round.trapHint);
-          addFloatingAlert('Trap coin!', false);
         } else if (liveSolution.bestNextCoins.length > 0) {
           const suggested = liveSolution.bestNextCoins[0];
           setReactiveTip(
-            `Tip: A ${suggested} coin fits cleanly here and saves moves!`
+            `Tip: Look up on the platforms—a ${suggested}-coin fits cleanly and saves moves!`
           );
         }
       }
+    },
+    [phase, liveSolution, pickedCoins, currentSum, round, streak]
+  );
 
-      // Check if chest unlocked!
-      if (nextRemaining === 0) {
-        const coinsUsed = nextCoins.length;
-        const diffFromPar = Math.max(0, coinsUsed - initialPar);
-        const stars = diffFromPar === 0 ? 3 : diffFromPar <= 2 ? 2 : 1;
-        const parBonus = diffFromPar === 0 ? 100 : diffFromPar === 1 ? 45 : 0;
-        const speedBonus = timeLeft > 0 ? Math.min(80, timeLeft * 2) : 0;
-        const totalRoundXp = round.baseXp + parBonus + speedBonus;
-
-        setRoundResults((prev) => ({
-          ...prev,
-          [roundIdx]: { xp: totalRoundXp, coins: coinsUsed, stars },
-        }));
-        setLastRoundSummary({
-          coinsUsed,
-          parCoins: initialPar,
-          stars,
-          baseXp: round.baseXp,
-          parBonus,
-          speedBonus,
-          totalRoundXp,
-        });
-
-        soundFX.playRoundClear();
-        setPhase('ROUND_CLEAR');
+  const handleOvershoot = useCallback(
+    (coinValue: number) => {
+      soundFX.playOvershoot();
+      if (remainingTarget === 0) {
+        setReactiveTip('Your target is already full! Run right to the Goal Flag!');
+      } else {
+        setReactiveTip(
+          `That ${coinValue}-coin is too heavy right now—you only need ${remainingTarget} more!`
+        );
       }
     },
-    [
-      phase,
-      remainingStock,
-      remainingTarget,
-      liveSolution,
-      pickedCoins,
-      currentSum,
-      round,
-      roundIdx,
-      streak,
-      initialPar,
-      timeLeft,
-      addFloatingAlert,
-    ]
+    [remainingTarget]
   );
+
+  const handleBonusXp = useCallback((amount: number, label: string) => {
+    setBonusXpInRound((prev) => prev + amount);
+    setReactiveTip(`${label} Head-bonk ? blocks for extra XP while crossing!`);
+  }, []);
+
+  const handleReachGoal = useCallback(() => {
+    if (phase !== 'ACTIVE') return;
+    const coinsUsed = pickedCoins.length;
+    const diffFromPar = Math.max(0, coinsUsed - initialPar);
+    const stars = diffFromPar === 0 ? 3 : diffFromPar <= 2 ? 2 : 1;
+    const parBonus = diffFromPar === 0 ? 100 : diffFromPar === 1 ? 45 : 0;
+    const speedBonus = timeLeft > 0 ? Math.min(80, timeLeft) : 0;
+    const totalRoundXp = round.baseXp + parBonus + speedBonus + bonusXpInRound;
+
+    setRoundResults((prev) => ({
+      ...prev,
+      [roundIdx]: { xp: totalRoundXp, coins: coinsUsed, stars },
+    }));
+    setLastRoundSummary({
+      coinsUsed,
+      parCoins: initialPar,
+      stars,
+      baseXp: round.baseXp,
+      parBonus,
+      speedBonus,
+      blockBonus: bonusXpInRound,
+      totalRoundXp,
+    });
+
+    touchRef.current = { left: false, right: false, jump: false };
+    soundFX.playRoundClear();
+    setPhase('ROUND_CLEAR');
+  }, [phase, pickedCoins.length, initialPar, timeLeft, round.baseXp, bonusXpInRound, roundIdx]);
 
   const handleUndo = useCallback(() => {
     if (phase !== 'ACTIVE' || pickedCoins.length === 0) return;
@@ -246,6 +247,8 @@ export const GameArena: React.FC<GameArenaProps> = ({
     setStreak(0);
     if (pickedCoins.length === 1) {
       setReactiveTip(round.roundTip);
+    } else {
+      setReactiveTip('Last coin returned to the world—go grab a better match!');
     }
   }, [phase, pickedCoins.length, round.roundTip]);
 
@@ -259,37 +262,18 @@ export const GameArena: React.FC<GameArenaProps> = ({
     [phase]
   );
 
-  const handleClear = useCallback(() => {
-    if (phase !== 'ACTIVE' || pickedCoins.length === 0) return;
-    soundFX.playUndo();
-    setPickedCoins([]);
-    setStreak(0);
-    setReactiveTip(round.roundTip);
-  }, [phase, pickedCoins.length, round.roundTip]);
-
-  // Keyboard shortcuts [1]..[6], Backspace/Z for undo
-  const sortedCoinsDesc = useMemo(
-    () => [...round.coins].sort((a, b) => b - a),
-    [round.coins]
-  );
-
+  // Keyboard shortcut Z / Backspace for Undo
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (phase !== 'ACTIVE') return;
-      if (e.key >= '1' && e.key <= '6') {
-        const idx = Number(e.key) - 1;
-        if (sortedCoinsDesc[idx] !== undefined) {
-          e.preventDefault();
-          handlePickCoin(sortedCoinsDesc[idx]);
-        }
-      } else if (e.key === 'Backspace' || e.key.toLowerCase() === 'z') {
+      if (e.key === 'Backspace' || e.key.toLowerCase() === 'z') {
         e.preventDefault();
         handleUndo();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [phase, sortedCoinsDesc, handlePickCoin, handleUndo]);
+  }, [phase, handleUndo]);
 
   const handleAdvanceAfterRound = () => {
     if (roundIdx + 1 < level.rounds.length) {
@@ -318,8 +302,6 @@ export const GameArena: React.FC<GameArenaProps> = ({
     });
   };
 
-  const progressPct = Math.min(100, Math.round((currentSum / round.target) * 100));
-
   // BRIEFING OVERLAY VIEW
   if (phase === 'BRIEFING') {
     return (
@@ -344,7 +326,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
             <div className="absolute inset-0 bg-gradient-to-t from-[#10231c] via-[#10231c]/45 to-transparent" />
             <div className="absolute bottom-5 left-6 right-6">
               <div className="text-xs font-medium text-amber-300">
-                Level {level.levelNumber} · {level.difficultyLabel} · {level.rounds.length} Vaults
+                World {level.levelNumber} · {level.difficultyLabel} · {level.rounds.length} Stages
               </div>
               <h2
                 className="mt-1 text-3xl font-bold text-white sm:text-4xl"
@@ -370,16 +352,26 @@ export const GameArena: React.FC<GameArenaProps> = ({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-emerald-800/60 bg-[#0b1914] px-4 py-3 text-xs text-slate-300">
+              <span>
+                Controls: <strong className="text-white">A / D</strong> or{' '}
+                <strong className="text-white">Arrow Keys</strong> to run ·{' '}
+                <strong className="text-white">Space / W / Up</strong> to jump ·{' '}
+                <strong className="text-white">Z</strong> to undo last coin
+              </span>
+              <span className="text-amber-300">Touch controls also built in!</span>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
               <div className="text-sm text-slate-300">
-                Match each vault target using the fewest coins to earn 3 Stars and bonus XP.
+                Collect exact target gold in the fewest coins, then dash to the Goal Flag.
               </div>
               <button
                 type="button"
                 onClick={() => startRound(0)}
                 className="inline-flex items-center gap-2 rounded-lg bg-amber-500 px-6 py-3 text-sm font-semibold text-slate-950 shadow-lg shadow-amber-500/20 transition-all hover:bg-amber-400 active:scale-95 cursor-pointer whitespace-nowrap shrink-0"
               >
-                Enter Vault
+                Start Running
                 <ChevronRight className="h-4 w-4" />
               </button>
             </div>
@@ -409,7 +401,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
           </div>
 
           <p className="mt-4 text-xs font-semibold tracking-wider text-amber-300 uppercase">
-            Level {level.levelNumber} Cleared · {level.difficultyLabel}
+            World {level.levelNumber} Cleared · {level.difficultyLabel}
           </p>
           <h2
             className="mt-1 text-3xl font-bold text-white sm:text-4xl"
@@ -433,19 +425,19 @@ export const GameArena: React.FC<GameArenaProps> = ({
 
           <div className="mx-auto mt-7 grid max-w-lg grid-cols-3 divide-x divide-emerald-800/70 rounded-xl border border-emerald-800/70 bg-[#0b1914]">
             <div className="p-4">
-              <div className="text-xs text-slate-400">Level XP</div>
+              <div className="text-xs text-slate-400">World XP</div>
               <div className="mt-1 font-mono text-xl font-bold tabular-nums text-amber-300">
                 +{levelXp}
               </div>
             </div>
             <div className="p-4">
-              <div className="text-xs text-slate-400">Coins Used</div>
+              <div className="text-xs text-slate-400">Coins Grabbed</div>
               <div className="mt-1 font-mono text-xl font-bold tabular-nums text-white">
                 {levelCoinsCount}
               </div>
             </div>
             <div className="p-4">
-              <div className="text-xs text-slate-400">Vaults</div>
+              <div className="text-xs text-slate-400">Stages</div>
               <div className="mt-1 font-mono text-xl font-bold tabular-nums text-emerald-300">
                 {level.rounds.length}/{level.rounds.length}
               </div>
@@ -472,7 +464,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
               className="inline-flex items-center gap-2 rounded-lg border border-emerald-700 bg-[#0d1f18] px-5 py-2.5 text-sm font-medium text-slate-200 hover:border-amber-400/50 hover:text-white cursor-pointer whitespace-nowrap shrink-0"
             >
               <RotateCcw className="h-4 w-4" />
-              Replay Level
+              Replay World
             </button>
 
             <button
@@ -489,12 +481,12 @@ export const GameArena: React.FC<GameArenaProps> = ({
     );
   }
 
-  // ACTIVE PLAY & ROUND CLEAR VIEW
+  // ACTIVE PLATFORMER PLAY & STAGE CLEAR VIEW
   return (
-    <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
-      {/* Top Level Sub-Header */}
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-4">
+    <div className="mx-auto max-w-6xl px-4 py-5 sm:px-6">
+      {/* Top Level Sub-Header + Live Arcade Meters */}
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
           <button
             type="button"
             onClick={onExitToMap}
@@ -505,11 +497,11 @@ export const GameArena: React.FC<GameArenaProps> = ({
           </button>
           <div>
             <div className="text-xs font-medium text-amber-300">
-              Level {level.levelNumber} · {level.difficultyLabel} · Vault {roundIdx + 1} of{' '}
+              World {level.levelNumber} · {level.difficultyLabel} · Stage {roundIdx + 1} of{' '}
               {level.rounds.length}
             </div>
             <h2
-              className="text-xl font-bold text-white sm:text-2xl"
+              className="text-lg font-bold text-white sm:text-xl"
               style={{ fontFamily: 'var(--font-display)' }}
             >
               {round.chestName}
@@ -517,267 +509,263 @@ export const GameArena: React.FC<GameArenaProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-6 font-mono text-sm tabular-nums">
-          <div className="text-right">
-            <div className="font-sans text-[11px] text-slate-400">Level XP</div>
-            <div className="font-bold text-amber-300">{levelXp} XP</div>
+        {/* Live Target / Collected / Remaining / Timer HUD */}
+        <div className="flex flex-wrap items-center gap-4 rounded-xl border border-emerald-800/80 bg-[#10231c] px-4 py-2 font-mono text-sm tabular-nums">
+          <div>
+            <span className="font-sans text-[11px] text-slate-400">Target </span>
+            <strong className="text-base text-amber-400">{round.target}</strong>
           </div>
-          <div className="text-right">
-            <div className="font-sans text-[11px] text-slate-400">Streak</div>
-            <div className="font-bold text-emerald-300">×{streak}</div>
+          <span aria-hidden="true" className="text-emerald-800">
+            ·
+          </span>
+          <div>
+            <span className="font-sans text-[11px] text-slate-400">Collected </span>
+            <strong className="text-base text-white">{currentSum}</strong>
           </div>
+          <span aria-hidden="true" className="text-emerald-800">
+            ·
+          </span>
+          <div>
+            <span className="font-sans text-[11px] text-slate-400">Need </span>
+            <strong
+              className={`text-base ${
+                remainingTarget === 0 ? 'text-emerald-300' : 'text-amber-200'
+              }`}
+            >
+              {remainingTarget}
+            </strong>
+          </div>
+          <span aria-hidden="true" className="text-emerald-800">
+            ·
+          </span>
+          <div>
+            <span className="font-sans text-[11px] text-slate-400">Coins </span>
+            <strong className="text-white">{pickedCoins.length}</strong>
+            <span className="text-xs text-slate-400"> (Par {initialPar})</span>
+          </div>
+          <span aria-hidden="true" className="text-emerald-800">
+            ·
+          </span>
           <div
-            className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 ${
-              timeLeft <= 8 && timeLeft > 0
-                ? 'border-rose-500/60 bg-rose-950/50 text-rose-300'
-                : 'border-emerald-800/80 bg-[#10241d] text-slate-100'
+            className={`flex items-center gap-1 font-bold ${
+              timeLeft <= 10 && timeLeft > 0 ? 'text-rose-300' : 'text-slate-100'
             }`}
           >
-            <Clock className="h-4 w-4 text-amber-400" />
-            <span className="font-bold">{timeLeft}s</span>
+            <Clock className="h-3.5 w-3.5 text-amber-400" />
+            <span>{timeLeft}s</span>
           </div>
         </div>
       </div>
 
-      {/* Main Two-Column Arena */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Left Column: Vault Target & Collected Coins Tray (7 cols) */}
-        <div className="space-y-5 lg:col-span-7">
-          <div
-            className={`relative overflow-hidden rounded-2xl border border-emerald-800/80 bg-[#10231c] p-6 shadow-xl ${
-              shakeVault ? 'animate-vault-shake border-rose-500/70' : ''
-            }`}
-          >
-            {/* Floating XP / Alert Feedback */}
-            <div className="pointer-events-none absolute right-6 top-5 z-20 flex flex-col items-end gap-1">
-              {floatingAlerts.map((alert) => (
-                <span
-                  key={alert.id}
-                  className={`animate-float-xp font-mono text-sm font-bold ${
-                    alert.positive ? 'text-amber-300' : 'text-rose-300'
-                  }`}
-                >
-                  {alert.text}
-                </span>
-              ))}
-            </div>
+      {/* Main Platformer Stage Canvas */}
+      <div className="relative">
+        <PlatformerCanvas
+          key={`${round.id}-${stageRunKey}`}
+          biome={level.biome}
+          round={round}
+          pickedCoins={pickedCoins}
+          remainingTarget={remainingTarget}
+          active={phase === 'ACTIVE'}
+          touchRef={touchRef}
+          onCollectCoin={handleCollectCoin}
+          onOvershoot={handleOvershoot}
+          onBonusXp={handleBonusXp}
+          onReachGoal={handleReachGoal}
+        />
 
-            {/* Vault Readout */}
-            <div className="grid grid-cols-3 gap-4 border-b border-emerald-800/60 pb-5">
-              <div>
-                <div className="text-xs font-medium text-slate-400">Vault Target</div>
-                <div className="mt-1 font-mono text-3xl font-bold tabular-nums text-amber-400 sm:text-4xl">
-                  {round.target}
-                </div>
-              </div>
-              <div>
-                <div className="text-xs font-medium text-slate-400">In Chest</div>
-                <div className="mt-1 font-mono text-3xl font-bold tabular-nums text-white sm:text-4xl">
-                  {currentSum}
-                </div>
-              </div>
-              <div>
-                <div className="text-xs font-medium text-slate-400">Remaining</div>
-                <div className="mt-1 font-mono text-3xl font-bold tabular-nums text-emerald-300 sm:text-4xl">
-                  {remainingTarget}
-                </div>
-              </div>
-            </div>
-
-            {/* Progress Bar */}
-            <div className="mt-4">
-              <div className="mb-1.5 flex items-center justify-between text-xs text-slate-300">
-                <span>Vault Charge</span>
-                <span className="font-mono tabular-nums">
-                  Coins Used: <strong className="text-white">{pickedCoins.length}</strong> · Best
-                  Par: <strong className="text-amber-300">{initialPar}</strong>
+        {/* Stage Clear Overlay Card */}
+        {phase === 'ROUND_CLEAR' && lastRoundSummary && (
+          <div className="absolute inset-0 z-30 flex items-center justify-center rounded-2xl bg-[#06110d]/85 p-4 backdrop-blur-sm">
+            <div className="w-full max-w-md rounded-2xl border border-amber-400/70 bg-[#10241d] p-6 shadow-2xl">
+              <div className="flex items-center gap-2 text-amber-300">
+                <LockOpen className="h-5 w-5" />
+                <span className="text-xs font-semibold tracking-wider uppercase">
+                  Goal Flag Reached!
                 </span>
               </div>
-              <div className="h-3 w-full overflow-hidden rounded-full bg-[#091511]">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-amber-400 transition-all duration-200"
-                  style={{ width: `${progressPct}%` }}
-                />
-              </div>
-            </div>
+              <h3
+                className="mt-1.5 text-2xl font-bold text-white"
+                style={{ fontFamily: 'var(--font-display)' }}
+              >
+                {round.chestName} Cleared
+              </h3>
 
-            {/* Collected Coins Tray */}
-            <div className="mt-6">
-              <div className="mb-2.5 flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-300">
-                  Collected Coins Tray (click any coin to remove)
+              <div className="mt-3 flex items-center gap-1.5">
+                {[1, 2, 3].map((s) => (
+                  <Star
+                    key={s}
+                    className={`h-6 w-6 ${
+                      s <= lastRoundSummary.stars
+                        ? 'fill-amber-400 text-amber-400'
+                        : 'text-slate-600'
+                    }`}
+                  />
+                ))}
+                <span className="ml-2 text-xs font-medium text-slate-200">
+                  {lastRoundSummary.coinsUsed === lastRoundSummary.parCoins
+                    ? 'Perfect Greedy Par!'
+                    : `${lastRoundSummary.coinsUsed} coins used (Best: ${lastRoundSummary.parCoins})`}
                 </span>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handleUndo}
-                    disabled={pickedCoins.length === 0 || phase !== 'ACTIVE'}
-                    className="inline-flex items-center gap-1 rounded-md border border-emerald-800 bg-[#0c1b16] px-2.5 py-1 text-xs font-medium text-slate-200 transition-colors hover:border-amber-400/50 disabled:opacity-40 cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    <Undo2 className="h-3.5 w-3.5" />
-                    Undo
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleClear}
-                    disabled={pickedCoins.length === 0 || phase !== 'ACTIVE'}
-                    className="inline-flex items-center gap-1 rounded-md border border-emerald-800 bg-[#0c1b16] px-2.5 py-1 text-xs font-medium text-slate-200 transition-colors hover:border-rose-400/50 disabled:opacity-40 cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    Clear
-                  </button>
-                </div>
               </div>
 
-              <div className="flex min-h-[76px] flex-wrap items-center gap-2.5 rounded-xl border border-emerald-800/60 bg-[#091511] p-3">
-                {pickedCoins.length === 0 ? (
-                  <span className="text-sm text-slate-400">
-                    Tap coins from the Mint Tray to fill this vault...
-                  </span>
-                ) : (
-                  pickedCoins.map((val, idx) => (
-                    <CollectedCoinChip
-                      key={`${idx}-${val}`}
-                      value={val}
-                      onRemove={() => handleRemoveAtIndex(idx)}
-                    />
-                  ))
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Learning Tip Reactive Box */}
-          <div className="rounded-xl border border-amber-500/30 bg-[#122720] p-4">
-            <div className="flex items-start gap-3">
-              <Lightbulb className="mt-0.5 h-5 w-5 shrink-0 text-amber-400" />
-              <div className="min-w-0">
-                <div className="text-xs font-semibold text-amber-300">
-                  {level.learningTipTitle}
-                </div>
-                <p className="mt-1 text-sm leading-relaxed text-slate-100">{reactiveTip}</p>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Right Column: Coin Mint Tray OR Round Clear Card (5 cols) */}
-        <div className="lg:col-span-5">
-          {phase === 'ROUND_CLEAR' && lastRoundSummary ? (
-            <div className="flex h-full flex-col justify-between rounded-2xl border border-amber-400/60 bg-[#122820] p-6 shadow-xl">
-              <div>
-                <div className="flex items-center gap-2 text-amber-300">
-                  <LockOpen className="h-5 w-5" />
-                  <span className="text-xs font-semibold tracking-wider uppercase">
-                    Vault Unlocked!
+              <div className="mt-4 space-y-2 rounded-xl border border-emerald-800/70 bg-[#0a1813] p-3.5 text-xs">
+                <div className="flex justify-between text-slate-300">
+                  <span>Stage Base XP</span>
+                  <span className="font-mono tabular-nums text-white">
+                    +{lastRoundSummary.baseXp} XP
                   </span>
                 </div>
-                <h3
-                  className="mt-2 text-2xl font-bold text-white"
-                  style={{ fontFamily: 'var(--font-display)' }}
-                >
-                  {round.chestName} Cleared
-                </h3>
-
-                <div className="mt-4 flex items-center gap-1.5">
-                  {[1, 2, 3].map((s) => (
-                    <Star
-                      key={s}
-                      className={`h-7 w-7 ${
-                        s <= lastRoundSummary.stars
-                          ? 'fill-amber-400 text-amber-400'
-                          : 'text-slate-600'
-                      }`}
-                    />
-                  ))}
-                  <span className="ml-2 text-sm font-medium text-slate-200">
-                    {lastRoundSummary.coinsUsed === lastRoundSummary.parCoins
-                      ? 'Perfect Par!'
-                      : `${lastRoundSummary.coinsUsed} coins used (Best: ${lastRoundSummary.parCoins})`}
+                <div className="flex justify-between text-slate-300">
+                  <span>Fewest Coins Bonus</span>
+                  <span className="font-mono tabular-nums text-emerald-300">
+                    +{lastRoundSummary.parBonus} XP
                   </span>
                 </div>
-
-                <div className="mt-6 space-y-2.5 rounded-xl border border-emerald-800/70 bg-[#0a1813] p-4 text-sm">
-                  <div className="flex justify-between text-slate-300">
-                    <span>Vault Base XP</span>
-                    <span className="font-mono tabular-nums text-white">
-                      +{lastRoundSummary.baseXp} XP
-                    </span>
-                  </div>
-                  <div className="flex justify-between text-slate-300">
-                    <span>Minimum Coins Bonus</span>
-                    <span className="font-mono tabular-nums text-emerald-300">
-                      +{lastRoundSummary.parBonus} XP
-                    </span>
-                  </div>
-                  <div className="flex justify-between text-slate-300">
-                    <span>Speed Bonus</span>
-                    <span className="font-mono tabular-nums text-amber-300">
-                      +{lastRoundSummary.speedBonus} XP
-                    </span>
-                  </div>
-                  <div className="flex justify-between border-t border-emerald-800/70 pt-2.5 font-semibold text-amber-300">
-                    <span>Total Earned</span>
-                    <span className="font-mono tabular-nums">
-                      +{lastRoundSummary.totalRoundXp} XP
-                    </span>
-                  </div>
+                <div className="flex justify-between text-slate-300">
+                  <span>Speed + ? Block Bonus</span>
+                  <span className="font-mono tabular-nums text-amber-300">
+                    +{lastRoundSummary.speedBonus + lastRoundSummary.blockBonus} XP
+                  </span>
+                </div>
+                <div className="flex justify-between border-t border-emerald-800/70 pt-2 text-sm font-semibold text-amber-300">
+                  <span>Total Earned</span>
+                  <span className="font-mono tabular-nums">
+                    +{lastRoundSummary.totalRoundXp} XP
+                  </span>
                 </div>
               </div>
 
-              <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
+              <div className="mt-5 flex items-center justify-between gap-3">
                 <button
                   type="button"
                   onClick={() => startRound(roundIdx)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-700 bg-[#0d1e18] px-4 py-2.5 text-sm font-medium text-slate-200 hover:border-amber-400/50 cursor-pointer whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-700 bg-[#0d1e18] px-4 py-2 text-xs font-medium text-slate-200 hover:border-amber-400/50 cursor-pointer whitespace-nowrap shrink-0"
                 >
-                  <RotateCcw className="h-4 w-4" />
-                  Retry Vault
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Retry Stage
                 </button>
-
                 <button
                   type="button"
                   onClick={handleAdvanceAfterRound}
-                  className="inline-flex items-center gap-2 rounded-lg bg-amber-500 px-5 py-2.5 text-sm font-semibold text-slate-950 shadow-lg shadow-amber-500/20 hover:bg-amber-400 cursor-pointer whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-5 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400 cursor-pointer whitespace-nowrap shrink-0"
                 >
-                  {roundIdx + 1 < level.rounds.length ? 'Next Vault' : 'Finish Level'}
+                  {roundIdx + 1 < level.rounds.length ? 'Next Stage' : 'Finish World'}
                   <ChevronRight className="h-4 w-4" />
                 </button>
               </div>
             </div>
-          ) : (
-            <div className="rounded-2xl border border-emerald-800/80 bg-[#10231c] p-5 shadow-xl">
-              <div className="mb-4 flex items-center justify-between">
-                <div>
-                  <h3 className="text-base font-semibold text-white">Coin Mint Tray</h3>
-                  <p className="text-xs text-slate-400">
-                    Click a coin or press keys [1]–[{sortedCoinsDesc.length}]
-                  </p>
-                </div>
-                <span className="font-mono text-xs text-amber-300">
-                  {sortedCoinsDesc.length} denominations
-                </span>
-              </div>
+          </div>
+        )}
+      </div>
 
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-2">
-                {sortedCoinsDesc.map((coinValue, idx) => {
-                  const stockLeft = remainingStock[coinValue];
-                  const tooLarge = coinValue > remainingTarget;
-                  const outOfStock = stockLeft !== undefined && stockLeft <= 0;
-                  return (
-                    <CoinMintButton
-                      key={coinValue}
-                      value={coinValue}
-                      hotkey={idx + 1}
-                      remainingStock={stockLeft}
-                      tooLarge={tooLarge}
-                      disabled={tooLarge || outOfStock || phase !== 'ACTIVE'}
-                      onSelect={handlePickCoin}
-                    />
-                  );
-                })}
+      {/* Below Canvas: Controls + Coin Bag + Reactive Learning Tip */}
+      <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-12">
+        {/* On-Screen Arcade Controls + Actions (5 cols) */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-800/70 bg-[#10231c] p-3.5 lg:col-span-5">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              aria-label="Walk Left"
+              onPointerDown={() => {
+                touchRef.current.left = true;
+              }}
+              onPointerUp={() => {
+                touchRef.current.left = false;
+              }}
+              onPointerLeave={() => {
+                touchRef.current.left = false;
+              }}
+              className="flex h-11 w-12 items-center justify-center rounded-lg border border-emerald-700 bg-[#0b1914] text-slate-100 active:bg-amber-500 active:text-slate-950 cursor-pointer select-none"
+            >
+              <ArrowLeft className="h-5 w-5" />
+            </button>
+            <button
+              type="button"
+              aria-label="Walk Right"
+              onPointerDown={() => {
+                touchRef.current.right = true;
+              }}
+              onPointerUp={() => {
+                touchRef.current.right = false;
+              }}
+              onPointerLeave={() => {
+                touchRef.current.right = false;
+              }}
+              className="flex h-11 w-12 items-center justify-center rounded-lg border border-emerald-700 bg-[#0b1914] text-slate-100 active:bg-amber-500 active:text-slate-950 cursor-pointer select-none"
+            >
+              <ArrowRight className="h-5 w-5" />
+            </button>
+            <button
+              type="button"
+              aria-label="Jump"
+              onPointerDown={() => {
+                touchRef.current.jump = true;
+              }}
+              onPointerUp={() => {
+                touchRef.current.jump = false;
+              }}
+              onPointerLeave={() => {
+                touchRef.current.jump = false;
+              }}
+              className="flex h-11 items-center gap-1.5 rounded-lg bg-amber-500 px-4 font-semibold text-slate-950 active:bg-amber-400 cursor-pointer select-none"
+            >
+              <ArrowUp className="h-4 w-4" />
+              <span className="text-xs">Jump</span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleUndo}
+              disabled={pickedCoins.length === 0 || phase !== 'ACTIVE'}
+              className="inline-flex items-center gap-1 rounded-lg border border-emerald-700 bg-[#0b1914] px-3 py-2 text-xs font-medium text-slate-200 hover:border-amber-400/50 disabled:opacity-40 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Undo2 className="h-3.5 w-3.5" />
+              Undo [Z]
+            </button>
+            <button
+              type="button"
+              onClick={() => startRound(roundIdx)}
+              disabled={phase !== 'ACTIVE'}
+              className="inline-flex items-center gap-1 rounded-lg border border-emerald-700 bg-[#0b1914] px-3 py-2 text-xs font-medium text-slate-200 hover:border-rose-400/50 disabled:opacity-40 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Reset
+            </button>
+          </div>
+        </div>
+
+        {/* Learning Tip + Coin Bag (7 cols) */}
+        <div className="space-y-3 lg:col-span-7">
+          <div className="rounded-xl border border-amber-500/30 bg-[#122720] px-4 py-3">
+            <div className="flex items-start gap-2.5">
+              <Lightbulb className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+              <div className="min-w-0">
+                <span className="text-xs font-semibold text-amber-300">
+                  {level.learningTipTitle}:{' '}
+                </span>
+                <span className="text-xs leading-relaxed text-slate-100">{reactiveTip}</span>
               </div>
             </div>
-          )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-800/70 bg-[#10231c] px-4 py-2.5 min-h-[58px]">
+            <span className="mr-1 text-xs font-semibold text-slate-400">Coin Bag:</span>
+            {pickedCoins.length === 0 ? (
+              <span className="text-xs text-slate-400">
+                Run & jump into coins using Arrow Keys / WASD + Space!
+              </span>
+            ) : (
+              pickedCoins.map((item, idx) => (
+                <CollectedCoinChip
+                  key={`${item.id}-${idx}`}
+                  value={item.value}
+                  onRemove={() => handleRemoveAtIndex(idx)}
+                />
+              ))
+            )}
+          </div>
         </div>
       </div>
     </div>

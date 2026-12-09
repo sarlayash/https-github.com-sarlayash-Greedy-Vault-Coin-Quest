@@ -286,9 +286,9 @@ export default function App() {
                     Greedy Vault: Coin Quest
                   </h1>
                   <p className="mt-4 max-w-xl text-base leading-relaxed text-slate-200 sm:text-lg">
-                    Unlock royal treasure chests by matching exact gold targets with the fewest
-                    coins. Master smart coin-picking tips across Easy, Medium, and Hard vaults to
-                    earn XP and your personalized certificate.
+                    Run, walk, and jump across sunny plains, shimmering ponds, grand cities,
+                    rushing rivers, and dragon mountains! Grab the smartest coins to hit each
+                    stage target in the fewest moves, earn XP, and claim your certificate.
                   </p>
 
                   <form onSubmit={handleStartNewJourney} className="mt-8 max-w-md space-y-3">
